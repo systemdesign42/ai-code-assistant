@@ -9,7 +9,10 @@ match (it weighs cost, model health, and availability too).
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Tuple
+
+_ARABIC_CLEAN_RE = re.compile(r"[\u064B-\u065F\u0670\u0640\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]")
 
 # Verbs that imply the request needs the tool set (and therefore the big model).
 # Includes edit/create verbs ("add a multiply method...") because an agentic
@@ -20,6 +23,10 @@ TOOL_VERBS = frozenset({
     "search", "grep", "delete", "refactor", "implement", "open", "show",
     "add", "append", "insert", "remove", "rename", "update", "change",
     "modify", "replace", "make", "generate", "move", "document", "comment",
+    # Arabic tool verbs (normalized without tashkeel/tatweel)
+    "اقرا", "اقرأ", "اكتب", "عدل", "انشئ", "أنشئ", "شغل", "ابحث", "اعرض",
+    "احذف", "اضف", "أضف", "اصلح", "أصلح", "اختبر", "طور", "حدث", "استبدل",
+    "افتح", "وثق",
 })
 
 # Code-domain nouns that mark a request as being about *this repo's code* even
@@ -27,6 +34,9 @@ TOOL_VERBS = frozenset({
 CODE_KEYWORDS = frozenset({
     "class", "method", "function", "def", "module", "import", "decorator",
     "variable", "parameter", "argument", "return", "exception", "attribute",
+    # Arabic code nouns
+    "دالة", "داله", "فئة", "ملف", "كود", "وحدة", "متغير", "معامل", "استثناء",
+    "خطأ", "خطا", "مشروع", "مكتبة",
 })
 
 SMALL_MODEL_DEFAULT = "qwen2.5-coder:1.5b"
@@ -39,9 +49,28 @@ WRITE_VERBS = frozenset({
     "write", "create", "edit", "fix", "add", "append", "insert", "remove",
     "rename", "update", "change", "modify", "replace", "refactor",
     "implement", "delete", "make", "generate", "move",
+    # Arabic write verbs
+    "اكتب", "عدل", "انشئ", "أنشئ", "احذف", "اضف", "أضف", "اصلح", "أصلح",
+    "طور", "حدث", "استبدل",
 })
 
-_WORD = re.compile(r"[a-z]+")
+_WORD = re.compile(r"[a-z\u0621-\u064A]+")
+
+
+def _normalize_text(text: str) -> str:
+    norm = unicodedata.normalize("NFC", text or "")
+    return _ARABIC_CLEAN_RE.sub("", norm).lower()
+
+
+def _extract_words(text: str) -> set[str]:
+    raw_words = set(_WORD.findall(text))
+    expanded = set(raw_words)
+    for w in raw_words:
+        if w.startswith("ال") and len(w) > 3:
+            expanded.add(w[2:])
+        elif len(w) > 4 and w[0] in "وفبل" and w[1:3] == "ال":
+            expanded.add(w[3:])
+    return expanded
 
 # Signals that a question is about *this repo's code* even without a tool verb,
 # so it still needs the tools (and the big model). Cheap regex, ~microseconds.
@@ -54,7 +83,8 @@ _CODE_SIGNALS = (
 
 
 def looks_like_code_question(text: str) -> bool:
-    words = set(_WORD.findall(text.lower()))
+    norm = _normalize_text(text)
+    words = _extract_words(norm)
     return bool(words & CODE_KEYWORDS) or any(p.search(text) for p in _CODE_SIGNALS)
 
 
@@ -68,8 +98,8 @@ def route(user_input: str, big_model: str,
     go to the big model, and short generic questions go to the small no-tools
     model. Whole-word matching on verbs keeps "address" from tripping "add".
     """
-    text = (user_input or "").lower()
-    words = set(_WORD.findall(text))
+    text = _normalize_text(user_input or "")
+    words = _extract_words(text)
     if edit_model and words & WRITE_VERBS:
         return edit_model, True          # edits: strongest available model
     needs_tools = bool(words & TOOL_VERBS) or looks_like_code_question(user_input or "")

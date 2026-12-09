@@ -22,6 +22,12 @@ def test_edit_request_gets_tools():
     assert tools is True
 
 
+def test_short_arabic_requests_route_by_intent():
+    assert router.route("عَدِّل الدالة", BIG, SMALL, edit_model="editor") == ("editor", True)
+    assert router.route("ما وظيفة المكتبة؟", BIG, SMALL) == (BIG, True)
+    assert router.route("كيف حالك؟", BIG, SMALL) == (SMALL, False)
+
+
 def test_tool_verb_goes_big_with_tools():
     model, tools = router.route("read config.py and find the timeout", BIG, SMALL)
     assert model == BIG
